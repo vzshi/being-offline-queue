@@ -1,5 +1,6 @@
 from fastapi import FastAPI, HTTPException, Header
-from typing import Optional
+from typing import Optional, List, Dict, Any
+from pydantic import BaseModel
 from .store import store
 from .models import Being, BeingCreate, BreedRequest
 
@@ -77,3 +78,69 @@ def breed_being(
 
     result, _ = store.breed_idempotent(being_id, idempotency_key, do_breed)
     return result
+
+# ---- replay endpoint ----
+
+class ReplayAction(BaseModel):
+    clientActionId: str
+    type: str
+    payload: Dict[str, Any] = {}
+
+class ReplayRequest(BaseModel):
+    actions: List[ReplayAction]
+
+class ReplayResult(BaseModel):
+    clientActionId: str
+    status: str
+    being: Optional[Being] = None
+    error: Optional[str] = None
+
+class ReplayResponse(BaseModel):
+    results: List[ReplayResult]
+
+@app.post("/beings/{being_id}/actions/replay", response_model=ReplayResponse)
+def replay_actions(
+    being_id: str,
+    req: ReplayRequest,
+    owner_id: str = Header(..., alias="X-Owner-Id"),
+):
+    b = store.get(being_id)
+    if not b:
+        raise HTTPException(status_code=404, detail="being not found")
+    _assert_owner(b, owner_id)
+    results: List[ReplayResult] = []
+    for act in req.actions:
+        try:
+            being_after, status, _ = store.replay_action(
+                being_id, act.clientActionId, act.type, act.payload
+            )
+            if status == "conflict":
+                results.append(
+                    ReplayResult(
+                        clientActionId=act.clientActionId,
+                        status="conflict",
+                        being=None,
+                        error=f"clientActionId {act.clientActionId} already used with different payload",
+                    )
+                )
+            else:
+                results.append(
+                    ReplayResult(
+                        clientActionId=act.clientActionId,
+                        status=status,
+                        being=being_after,
+                        error=None,
+                    )
+                )
+        except ValueError as e:
+            results.append(
+                ReplayResult(
+                    clientActionId=act.clientActionId,
+                    status="failed",
+                    being=None,
+                    error=str(e),
+                )
+            )
+        except KeyError:
+            raise HTTPException(status_code=404, detail="being not found")
+    return ReplayResponse(results=results)
