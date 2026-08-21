@@ -2,7 +2,6 @@ from fastapi import FastAPI, HTTPException, Header
 from typing import Optional
 from .store import store
 from .models import Being, BeingCreate, BreedRequest
-from .config import BOND_MAX
 
 app = FastAPI(title="Being Offline Queue Demo")
 
@@ -58,7 +57,6 @@ def action_train(being_id: str, owner_id: str = Header(..., alias="X-Owner-Id"))
         raise HTTPException(status_code=400, detail=str(e))
     return nb
 
-# ADR-0012 precedent: idempotency-key for POST /breed
 @app.post("/beings/{being_id}/breed")
 def breed_being(
     being_id: str,
@@ -74,11 +72,8 @@ def breed_being(
         raise HTTPException(status_code=400, detail="Idempotency-Key required")
 
     def do_breed():
-        # Simplified breed: just returns new being id, does not consume bond for demo
-        # In real app would check BOND_MAX etc.
         new_b = store.create(owner_id)
         return {"child_id": new_b.id, "parent_id": being_id}
 
-    result, was_cached = store.breed_idempotent(being_id, idempotency_key, do_breed)
-    # Return same result for replay
+    result, _ = store.breed_idempotent(being_id, idempotency_key, do_breed)
     return result

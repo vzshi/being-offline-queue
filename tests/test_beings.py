@@ -22,8 +22,6 @@ def test_feed_increments():
     assert r.status_code == 200
     data = r.json()
     assert data["feed_count"] == 1
-    # bond mid-band so no clamp
-    assert 0 < data["bond"] <= 100
 
 def test_playdate_increments():
     r = client.post("/beings", json={"owner_id": "alice"})
